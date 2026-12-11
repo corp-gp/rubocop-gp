@@ -101,3 +101,8 @@ Gp/InlineNestedModules:
   Include:
     - 'app/**/*'
     - 'lib/**/*'
+
+Gp/RepeatedReceiver:
+  Description: Evaluate a receiver repeated across `||` / `&&` operands once with `then`.
+  Enabled: true
+  SafeAutoCorrect: false
