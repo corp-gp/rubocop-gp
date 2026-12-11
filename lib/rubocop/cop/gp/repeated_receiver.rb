@@ -91,6 +91,7 @@ module RuboCop
         UNARY_OPERATORS = %i[-@ +@ ~].to_set.freeze
         ARITHMETIC_OPERATORS = %i[+ - * / % **].to_set.freeze
         MATCH_OPERATORS = %i[=~ !~].to_set.freeze
+        IMPLICIT_PARAM = /\A(it|_[1-9])\z/
 
         def on_new_investigation
           super
@@ -315,24 +316,38 @@ module RuboCop
         end
 
         # `it` and `_1`..`_9` left inside the new block would be captured by it.
-        # Those inside the repeated expression stay outside the block and are fine.
-        # Outside an implicit-parameter block this is a bare `it` method call.
-        # Prism parses `it` as `(lvar :it)` or `(send nil :it)`, the `parser` gem
-        # always as `(send nil :it)`.
+        # Those inside the repeated expression stay outside the block and are fine,
+        # and so are those bound by a parameterless block inside the operand
+        # (`foo.map { it }`). Outside such a block they are bare method calls.
+        # Prism parses them as `(lvar :it)` or `(send nil :it)`, the `parser` gem
+        # as `(send nil :it)`; a bare `_1` outside a block is `(send nil :_1)`.
         def kept_block_param_reference?(operand, moved)
           operand.each_node(:lvar, :send).any? do |ref|
             next false if moved.key?(ref) || ref.each_ancestor.any? { |ancestor| moved.key?(ancestor) }
 
-            block_param_reference?(ref)
+            block_param_reference?(ref) && !bound_inside?(ref, operand)
           end
         end
 
         def block_param_reference?(ref)
-          if ref.lvar_type?
-            ref.children.first.match?(/\A(it|_[1-9])\z/)
-          else
-            bare_it?(ref)
-          end
+          name =
+            if ref.lvar_type?
+              ref.children.first
+            elsif ref.receiver.nil? && !ref.arguments?
+              ref.method_name
+            end
+
+          name&.match?(IMPLICIT_PARAM)
+        end
+
+        # The innermost block around the reference is inside the operand and has
+        # no ordinary parameters, so the reference is its own implicit parameter.
+        # With ordinary parameters `it` there is a method call, and nesting it in
+        # the new block is a syntax error.
+        def bound_inside?(ref, operand)
+          block = ref.each_ancestor.take_while { |ancestor| !ancestor.equal?(operand) }.find(&:any_block_type?)
+
+          block && (!block.block_type? || block.arguments.empty?)
         end
 
         def local_it?
